@@ -1,5 +1,6 @@
 import Base
 import ./Wire.bend as W
+import ./Ws.bend as Ws
 
 # Serve: Wire's requests and responses on TCP (warp's job). A connection
 # is a computation of its own (IO.spawn), so one that waits holds no other;
@@ -287,6 +288,7 @@ type wr.Pre is Data:
   wr.Read{}
   wr.Answer{resp: W.wr.Resp}
   wr.Spool{path: String, cap: U32, over: W.wr.Resp}
+  wr.Ws{out: Chan(String), ping: U32}
 
 # what wr.serve's `pre` says, as a wr.Pre
 def wr.pre.of(m: Maybe<&2, W.wr.Resp>) -> wr.Pre:
@@ -433,6 +435,152 @@ def wr.s.spool.at(~E: Data, ~app: E -> W.wr.Req -> IO(W.wr.Resp), big: Bool, ove
         sp : wr.Sp <- wr.s.sp.opened(sock, f, want, rest)
         wr.s.spooled(~E, ~app, env, req, path, peer, sp, more)
 
+# A WebSocket
+# -----------
+#
+# `pre` says wr.Ws{out, ping} of a request it takes for a WebSocket's
+# opening handshake (RFC 6455; Ws.bend reads it). Not one (no upgrade, no
+# key, another version, not a GET): 400, and `out` closed. One: 101, and
+# the connection is the channel's from then on: each String the
+# application sends on `out` goes out as a text frame, at once; a ping
+# goes out every `ping` ms; what the client sends is read (at most a
+# second after it comes): its ping answered with a pong, its close with a
+# close, and then the end; its other frames dropped; a frame no client
+# sends (unmasked, a reserved bit or opcode, over 64 KB) closed with 1002
+# or 1009. The application closing `out` closes the socket (1000). When
+# the socket ends, whatever ends it, `out` is closed: the application's
+# next Chan.send on it fails, which is how it learns the client is gone.
+
+def wr.s.ws.end(sock: Socket, out: Chan(String)) -> IO(Socket):
+  do IO<Socket>:
+    Chan.close(String, out)
+    return sock
+
+def wr.s.ws.sent(r: Socket & Result<&1, &1, (U32 & String) & List<&2, U32>, Unit>, out: Chan(String), more: Socket -> IO(Socket)) -> IO(Socket):
+  match r:
+    case (s, Done{u}):
+      more(s)
+    case (s, Fail{e}):
+      wr.s.ws.end(s, out)
+
+# bytes sent, then `more`; the end when they cannot be
+def wr.s.ws.send(sock: Socket, bs: List<&2, U32>, +out: Chan(String), more: Socket -> IO(Socket)) -> IO(Socket):
+  IO.bind(Socket & Result<&1, &1, (U32 & String) & List<&2, U32>, Unit>, Socket, TCP.send_bytes(sock, bs), r => wr.s.ws.sent(r, out, more))
+
+# the close sent (a code), then the end
+def wr.s.ws.bye(sock: Socket, +code: List<&2, U32>, +out: Chan(String)) -> IO(Socket):
+  wr.s.ws.send(sock, Ws.ws.frame(Ws.ws.op.close(), code), out, s => wr.s.ws.end(s, out))
+
+def wr.s.ws.code(+n: U32) -> List<&2, U32>:
+  [U32.shrn(n, 8n), U32.and(n, 255)]
+
+# a client's ping answered with its data; another frame dropped
+def wr.s.ws.ping.at(ping: Bool, sock: Socket, +data: List<&2, U32>, +out: Chan(String), next: Socket -> IO(Socket)) -> IO(Socket):
+  match ping:
+    case True{}:
+      wr.s.ws.send(sock, Ws.ws.frame(Ws.ws.op.pong(), data), out, next)
+    case False{}:
+      next(sock)
+
+# a client's close answered (with its code: the first two bytes of its
+# data, or none), then the end
+def wr.s.ws.frame.at(close: Bool, sock: Socket, +op: U32, +data: List<&2, U32>, +out: Chan(String), next: Socket -> IO(Socket)) -> IO(Socket):
+  match close:
+    case True{}:
+      wr.s.ws.bye(sock, List.take(&2, U32, data, 2n), out)
+    case False{}:
+      wr.s.ws.ping.at(U32.is_eq(op, Ws.ws.op.ping()), sock, data, out, next)
+
+# a frame read from `bs`: dealt with, then `again` on what follows it; not
+# whole yet: `more` with the bytes; one no client sends: closed
+def wr.s.ws.frames.at(sock: Socket, +bs: List<&2, U32>, g: Ws.ws.Got, +out: Chan(String), more: Socket -> List<&2, U32> -> IO(Socket), again: Socket -> List<&2, U32> -> (Socket -> List<&2, U32> -> IO(Socket)) -> IO(Socket)) -> IO(Socket):
+  match g:
+    case Ws.ws.Need{}:
+      more(sock, bs)
+    case Ws.ws.Bad{+code}:
+      wr.s.ws.bye(sock, wr.s.ws.code(code), out)
+    case Ws.ws.Frame{fin, +op, data, +rest}:
+      wr.s.ws.frame.at(U32.is_eq(op, Ws.ws.op.close()), sock, op, data, out, s => again(s, rest, more))
+
+# the frames in `bs`, at most `fuel` of them, then `more` with the rest
+def wr.s.ws.frames(fuel: Nat, sock: Socket, +bs: List<&2, U32>, +out: Chan(String), more: Socket -> List<&2, U32> -> IO(Socket)) -> IO(Socket):
+  match fuel:
+    case 0n:
+      more(sock, bs)
+    case 1n+p:
+      wr.s.ws.frames.at(sock, bs, Ws.ws.read(bs, 65536), out, more, s => r => m => wr.s.ws.frames(p, s, r, out, m))
+
+# what the application sent: a text frame; `out` closed: a close (1000)
+# and the end; nothing within the wait: on
+def wr.s.ws.out(g: Poll<&1, &1, Maybe<&1, String>, Unit>, sock: Socket, +out: Chan(String), next: Socket -> IO(Socket)) -> IO(Socket):
+  match g:
+    case Ready{Some{text}}:
+      wr.s.ws.send(sock, Ws.ws.text(text), out, next)
+    case Ready{None{}}:
+      wr.s.ws.bye(sock, wr.s.ws.code(1000), out)
+    case Wait{u}:
+      next(sock)
+
+# what the client sent: its frames; the socket's end, or a failure: the end
+def wr.s.ws.in(r: Socket & Poll<&1, &1, Result<&1, &1, U32 & String, Maybe<&1, List<&2, U32>>>, Unit>, +out: Chan(String), +buf: List<&2, U32>, next: Socket -> List<&2, U32> -> IO(Socket)) -> IO(Socket):
+  match r:
+    case (s, Ready{Done{Some{bs}}}):
+      wr.s.ws.frames(64n, s, List.append(&2, U32, buf, bs), out, next)
+    case (s, Ready{Done{None{}}}):
+      wr.s.ws.end(s, out)
+    case (s, Ready{Fail{e}}):
+      wr.s.ws.end(s, out)
+    case (s, Wait{u}):
+      next(s, buf)
+
+# a ping when `ping` ms have gone since the last
+def wr.s.ws.tick.at(due: Bool, sock: Socket, +out: Chan(String), +now: Nat, +last: Nat, next: Socket -> Nat -> IO(Socket)) -> IO(Socket):
+  match due:
+    case True{}:
+      wr.s.ws.send(sock, Ws.ws.frame(Ws.ws.op.ping(), []), out, s => next(s, now))
+    case False{}:
+      next(sock, last)
+
+# one turn after the application's channel was looked at: the socket read
+# (not waiting), the ping's time looked at, then `again`
+def wr.s.ws.step(sock: Socket, +out: Chan(String), +ping: U32, +last: Nat, +buf: List<&2, U32>, again: Socket -> Nat -> List<&2, U32> -> IO(Socket)) -> IO(Socket):
+  do IO<Socket>:
+    r : Socket & Poll<&1, &1, Result<&1, &1, U32 & String, Maybe<&1, List<&2, U32>>>, Unit> <- TCP.try_recv_bytes(sock, 65536, 0)
+    wr.s.ws.in(r, out, buf, s => b => IO.bind(Nat, Socket, IO.now(), +now => wr.s.ws.tick.at(Nat.is_ge(Nat.sub(now, last), U32.to_nat(ping)), s, out, now, last, s2 => l => again(s2, l, b))))
+
+# a turn: the application's channel waited on for a second at most, then
+# the step; at most `fuel` turns (Bend's loops end: 4e9 seconds and more)
+def wr.s.ws.loop(fuel: Nat, sock: Socket, +out: Chan(String), +ping: U32, +last: Nat, +buf: List<&2, U32>) -> IO(Socket):
+  match fuel:
+    case 0n:
+      wr.s.ws.bye(sock, wr.s.ws.code(1001), out)
+    case 1n+p:
+      do IO<Socket>:
+        g : Poll<&1, &1, Maybe<&1, String>, Unit> <- Chan.try_recv(String, out, 1000)
+        wr.s.ws.out(g, sock, out, s => wr.s.ws.step(s, out, ping, last, buf, s2 => l => b => wr.s.ws.loop(p, s2, out, ping, l, b)))
+
+def wr.s.ws.opened(r: Socket & Result<&1, &1, (U32 & String) & List<&2, U32>, Unit>, +out: Chan(String), +ping: U32, +rest: List<&2, U32>) -> IO(Socket):
+  match r:
+    case (s, Done{u}):
+      do IO<Socket>:
+        now : Nat <- IO.now()
+        wr.s.ws.frames(64n, s, rest, out, s2 => b => wr.s.ws.loop(4000000000n, s2, out, ping, now, b))
+    case (s, Fail{e}):
+      wr.s.ws.end(s, out)
+
+# the handshake answered: 101, then the loop (the bytes after the head:
+# the client's first frames); not one: 400
+def wr.s.ws.open(sock: Socket, m: Maybe<&2, String>, +out: Chan(String), +ping: U32, +rest: List<&2, U32>) -> IO(Socket):
+  match m:
+    case None{}:
+      do IO<Socket>:
+        Chan.close(String, out)
+        wr.s.send(sock, W.wr.text(400, "that is no WebSocket handshake"), False{}, False{})
+    case Some{+key}:
+      do IO<Socket>:
+        r : Socket & Result<&1, &1, (U32 & String) & List<&2, U32>, Unit> <- TCP.send(sock, Ws.ws.opened(key))
+        wr.s.ws.opened(r, out, ping, rest)
+
 # answered before its body is read (the application's `pre` said so: a
 # refusal, as a middleware that will not read a body), then the connection
 # ends, since the body was never read; or its body kept on disk; or read
@@ -444,6 +592,8 @@ def wr.s.read.pre(~E: Data, ~app: E -> W.wr.Req -> IO(W.wr.Resp), ~pre: E -> W.w
       wr.s.spool.at(~E, ~app, U32.is_gt(want, cap), over, path, env, peer, sock, req, want, rest, more)
     case wr.Read{}:
       wr.s.read.at(~E, ~app, ~pre, U32.is_gt(want, max), env, peer, sock, req, want, rest, more)
+    case wr.Ws{out, +ping}:
+      wr.s.ws.open(sock, Ws.ws.key(req), out, ping, rest)
 
 def wr.s.read.len(~E: Data, ~app: E -> W.wr.Req -> IO(W.wr.Resp), ~pre: E -> W.wr.Req -> IO(wr.Pre), +env: E, +max: U32, +peer: String, sock: Socket, +req: W.wr.Req, +want: U32, +rest: List<&2, U32>, more: Socket -> W.wr.Cut -> IO(Socket)) -> IO(Socket):
   do IO<Socket>:

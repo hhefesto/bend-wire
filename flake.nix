@@ -15,7 +15,7 @@
       bend = bend-frp.packages.${system}.bend;
       # the libraries this one imports (../bend-NAME/), put beside it
       deps = [  ];
-      modules = [ "Wire" "Url" "Form" ];
+      modules = [ "Wire" "Url" "Form" "Ws" ];
       # modules over foreign (C) effects: the check names those defs, and
       # nothing else may fail
       foreign = [ "Serve" ];
@@ -59,6 +59,29 @@
           js=$(node --stack-size=256 -e 'import(process.argv[1]).then((m) => console.log(m.default.report(), m.default.long("é界 a".repeat(50000))))' "$PWD/url.mjs")
           echo "js (256 KB stack): $js"
           [ "$js" = "$(cat url.log) long ok" ]
+        '';
+        # Ws.bend against worked values (probe/Ws.bend: SHA-1's and RFC
+        # 6455's examples, frames read whole, in part and refused)
+        ws = inSource "ws" [ ] ''
+          bend probe/Ws.bend | tee ws.log
+          grep -qx 'PASS: \([0-9]*\) / \1' ws.log
+        '';
+        # a WebSocket served (probe/Live.bend) to websocat: its ticks come,
+        # its pings are answered, and the producer learns the client left
+        live = inSource "live" [ pkgs.websocat pkgs.curl ] ''
+          bend probe/Live.bend -o live
+          ./live 3119 2> live.err &
+          for i in $(seq 100); do curl -s -o /dev/null http://127.0.0.1:3119/ && break; sleep 0.1; done
+          [ "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:3119/tick)" = 400 ]
+          (sleep 4 | timeout 2 websocat -v --ping-interval 1 ws://127.0.0.1:3119/tick > ws.out 2> ws.err) || true
+          sleep 1
+          kill %1 || true
+          cat ws.out
+          grep -qx 'tick 1' ws.out && grep -qx 'tick 5' ws.out
+          grep -q 'Received a pong' ws.err
+          # (the 400's producer is gone after its first tick; the socket's
+          # after its fifth or later)
+          grep -q '^gone after tick \([5-9]\|[1-9][0-9]\)$' live.err
         '';
         modules = inSource "modules" [ ] (lib.concatMapStrings (m: ''
           echo "== ${m}"

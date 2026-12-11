@@ -113,6 +113,35 @@ stack with a 200,000-character text (`checks.url`). No laws yet (`dec` of
 `enc` is the identity: it wants UTF-8's encoding reasoned about).
 Written for xpsOasis's page on bend-frp.
 
+## Ws.bend and wr.Ws: a WebSocket (RFC 6455)
+
+A server's side of a WebSocket. `Ws.bend` is its bytes: `ws.key(req)`
+reads an opening handshake (GET, HTTP/1.1, `Upgrade: websocket`,
+`Connection: Upgrade` among its tokens, version 13, a key of 16 bytes in
+base 64); `ws.accept(key)` is its `Sec-WebSocket-Accept` (base 64 of
+SHA-1, both written here, small, for this alone); `ws.frame` and `ws.text`
+write a server's frames (FIN, no mask); `ws.read(bytes, max)` reads a
+client's first frame: whole, not yet whole (`ws.Need`), or refused with
+the close code it calls for (`ws.Bad`: 1002 unmasked, a reserved bit or
+opcode, a control frame fragmented or over 125 bytes; 1009 over `max`).
+
+In `Serve.bend`, `pre` answers `wr.Ws{out, ping}` for a request it takes
+for a handshake: not one is 400 (and `out` closed); one is 101, and the
+connection is then the channel's: each String the application sends on
+`out` (a `Chan(String)`) goes out as a text frame at once; a ping every
+`ping` ms; the client's frames are read at most a second after they come
+(a ping answered with its pong, a close with a close and the end, any
+other dropped: the server never reads what a client says on it); the
+application closing `out` closes the socket (1000). When the socket ends,
+whatever ends it, `out` is closed, so the application's next `Chan.send`
+on it fails: that is how a producer learns its client left.
+`probe/Ws.bend` checks the bytes against SHA-1's and RFC 6455's worked
+values (`checks.ws`); `probe/Live.bend` is a server of ticks that
+`checks.live` runs against websocat (the ticks come, the pings are
+answered, the producer learns the client left). Not parallel within a
+socket (one loop waits on the channel, then reads the socket); each
+socket is a computation of its own. Written for xpsOasis's live updates.
+
 ## This repository
 
 Written for mugen-app (mugen's chat in a browser) as part of its Bend
@@ -129,7 +158,7 @@ Its C effects (`effs/`) are built in by `bend FILE.bend -o BINARY` (clang).
 **Checks** (`nix flake check`, with the pinned Bend 2.0.39):
 `bend PROOF.bend --verdict` (its laws, rechecked by the BendTT kernel);
 `./mutants.sh` (each mistake in `probe/mutants/` caught by the laws);
-`bend FILE.bend --check-only` on each module (Wire, Url, Form; Serve with
-its foreign effect).
+`bend FILE.bend --check-only` on each module (Wire, Url, Form, Ws; Serve
+with its foreign effect); the probes `ws` and `live`.
 
 **License**: MIT (`LICENSE`).
