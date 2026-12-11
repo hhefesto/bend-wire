@@ -31,6 +31,12 @@ law body_then:
   for rest: List<&2, U32>
   {W.wr.split(List.length(&2, U32, body), List.append(&2, U32, body, rest)) == (body, rest) : List<&2, U32> & List<&2, U32>}
 
+# A query's fields are separated by "&" or ";", as http-types' parseQuery
+# separates them; a value's "+" is a space; a field with no "=" has no
+# value; the first of two fields of one name is the one read
+law query_fields:
+  {[W.wr.param(W.wr.query("a=1;b=2&c=3+4;d&a=5"), "b"), W.wr.param(W.wr.query("a=1;b=2&c=3+4;d&a=5"), "c"), W.wr.param(W.wr.query("a=1;b=2&c=3+4;d&a=5"), "d"), W.wr.param(W.wr.query("a=1;b=2&c=3+4;d&a=5"), "a")] == [Some{"2"}, Some{"3 4"}, None{}, Some{"1"}] : List<&2, Maybe<&2, String>>}
+
 # Middlewares: the identity and composition, a monoid (on every application
 # and request: functions are equal when they agree)
 law mid_id_left:

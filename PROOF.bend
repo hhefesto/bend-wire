@@ -49,6 +49,10 @@ def Laws.body_then(body, rest):
         : {W.wr.split.cons(b, _) == (b <> t, rest) : List<&2, U32> & List<&2, U32>}
       {==}
 
+# query_fields: by computing
+def Laws.query_fields():
+  {==}
+
 def Laws.mid_id_left(m, app, r):
   {==}
 

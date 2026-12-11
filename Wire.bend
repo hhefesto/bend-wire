@@ -441,8 +441,18 @@ def wr.q.go(kvs: List<&2, String>) -> List<&2, wr.Q>:
     case Con{+kv, t}:
       wr.q.one(String.eq(kv, ""), kv, wr.q.go(t))
 
+# the pieces between "&"s, each cut again at its ";"s
+def wr.q.semi(kvs: List<&2, String>) -> List<&2, String>:
+  match kvs:
+    case Nil{}:
+      []
+    case Con{kv, t}:
+      List.append(&2, String, String.split(kv, ';'), wr.q.semi(t))
+
+# a query's fields, separated by "&" or ";" (http-types' parseQuery, as
+# wai gives servant the query: "a=1;b=2" is two fields)
 def wr.query(+q: String) -> List<&2, wr.Q>:
-  wr.q.go(String.split(q, '&'))
+  wr.q.go(wr.q.semi(String.split(q, '&')))
 
 # a parameter's value: None when it is missing or has no "=" (as servant's
 # QueryParam reads it)

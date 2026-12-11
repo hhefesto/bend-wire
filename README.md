@@ -10,7 +10,8 @@ each answered as if alone.
 
 **The machine.** `wr.cut` finds where a head ends one byte at a time, fed
 pieces as TCP gives them (`wr.feed`); `wr.req` reads the head (wai's
-`pathInfo`, %-decoding, query parameters as servant reads them);
+`pathInfo`, %-decoding, query parameters as servant reads them: fields
+separated by `&` or `;`, as http-types' `parseQuery`);
 `wr.split` takes the body by its Content-Length and leaves the rest for the
 next request. `Serve.bend` runs it: a computation per connection
 (`IO.spawn`), requests read one after another on it (keep-alive, pipelined
@@ -28,10 +29,14 @@ pieces; HEAD gets the head only.
   is left untouched (the next request's bytes on a kept-alive connection).
 - `body_then`: the body is its Content-Length's bytes and what follows is the
   next request's.
+- `query_fields`: a query's fields are separated by `&` or `;`, a value's
+  `+` is a space, a field with no `=` has no value, the first of a name is
+  the one read.
 - `mid_id_left`, `mid_id_right`, `mid_assoc`: middlewares form a monoid.
 
 Mutants (`./mutants.sh`): feed-forgets-seen, feed-drops-rest,
-body-eats-next, id-answers-500, then-not-assoc, each caught.
+body-eats-next, id-answers-500, then-not-assoc, query-amp-only, each
+caught.
 
 **Outside Bend**: `effs/wire.c`, one call, getpeername(2) (`wr.peer`: Base
 has no way to ask who is at the other end of a socket). `Serve.bend` uses

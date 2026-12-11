@@ -1,0 +1,11 @@
+--- a/Wire.bend	2026-12-11 02:52:35.052397926 -0600
++++ b/Wire.bend	2026-12-11 02:52:38.867536716 -0600
+@@ -452,7 +452,7 @@
+ # a query's fields, separated by "&" or ";" (http-types' parseQuery, as
+ # wai gives servant the query: "a=1;b=2" is two fields)
+ def wr.query(+q: String) -> List<&2, wr.Q>:
+-  wr.q.go(wr.q.semi(String.split(q, '&')))
++  wr.q.go(String.split(q, '&'))
+ 
+ # a parameter's value: None when it is missing or has no "=" (as servant's
+ # QueryParam reads it)
