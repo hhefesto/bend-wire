@@ -15,7 +15,7 @@
       bend = bend-frp.packages.${system}.bend;
       # the libraries this one imports (../bend-NAME/), put beside it
       deps = [  ];
-      modules = [ "Wire" ];
+      modules = [ "Wire" "Url" ];
       # modules over foreign (C) effects: the check names those defs, and
       # nothing else may fail
       foreign = [ "Serve" ];
@@ -48,6 +48,17 @@
         # each mistake in probe/mutants/ caught by the laws
         mutants = inSource "mutants" [ pkgs.bash pkgs.patch ] ''
           bash ./mutants.sh
+        '';
+        # Url.bend against worked values (probe/Url.bend), natively and as
+        # JavaScript on a 256 KB stack (a page runs it in a browser: an
+        # iPhone's stack is small)
+        url = inSource "url" [ pkgs.nodejs ] ''
+          bend probe/Url.bend | tee url.log
+          grep -qx 'PASS: \([0-9]*\) / \1' url.log
+          bend probe/Url.bend -o url.mjs > /dev/null
+          js=$(node --stack-size=256 -e 'import(process.argv[1]).then((m) => console.log(m.default.report(), m.default.long("é界 a".repeat(50000))))' "$PWD/url.mjs")
+          echo "js (256 KB stack): $js"
+          [ "$js" = "$(cat url.log) long ok" ]
         '';
         modules = inSource "modules" [ ] (lib.concatMapStrings (m: ''
           echo "== ${m}"
