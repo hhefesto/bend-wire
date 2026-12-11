@@ -239,14 +239,14 @@ def wr.s.answered(sock: Socket, r: W.wr.Resp, +keep: Bool, +bare: Bool, rest: Li
     case False{}:
       wr.s.send(sock, r, False{}, bare)
 
-def wr.s.split.then(~E: Data, ~app: E -> W.wr.Req -> IO(W.wr.Resp), ~pre: E -> W.wr.Req -> Maybe<&2, W.wr.Resp>, +env: E, req: W.wr.Req, +peer: String, sock: Socket, +keep: Bool, +bare: Bool, br: List<&2, U32> & List<&2, U32>, more: Socket -> W.wr.Cut -> IO(Socket)) -> IO(Socket):
+def wr.s.split.then(~E: Data, ~app: E -> W.wr.Req -> IO(W.wr.Resp), ~pre: E -> W.wr.Req -> IO(wr.Pre), +env: E, req: W.wr.Req, +peer: String, sock: Socket, +keep: Bool, +bare: Bool, br: List<&2, U32> & List<&2, U32>, more: Socket -> W.wr.Cut -> IO(Socket)) -> IO(Socket):
   match br:
     case (body, rest):
       do IO<Socket>:
         resp : W.wr.Resp <- app(env, W.wr.req.with(req, body, peer))
         wr.s.answered(sock, resp, keep, bare, rest, more)
 
-def wr.s.bodied(~E: Data, ~app: E -> W.wr.Req -> IO(W.wr.Resp), ~pre: E -> W.wr.Req -> Maybe<&2, W.wr.Resp>, +env: E, req: W.wr.Req, +want: U32, +peer: String, r: Socket & List<&2, U32>, more: Socket -> W.wr.Cut -> IO(Socket)) -> IO(Socket):
+def wr.s.bodied(~E: Data, ~app: E -> W.wr.Req -> IO(W.wr.Resp), ~pre: E -> W.wr.Req -> IO(wr.Pre), +env: E, req: W.wr.Req, +want: U32, +peer: String, r: Socket & List<&2, U32>, more: Socket -> W.wr.Cut -> IO(Socket)) -> IO(Socket):
   match req r:
     case W.wr.Req{+m, +v, +p, +raw, +q, +hs, +b, +x} Tuple{sock, bs}:
       wr.s.split.then(~E, ~app, ~pre, env, W.wr.Req{m, v, p, raw, q, hs, b, x}, peer, sock, W.wr.keep(v, hs), String.eq(m, "HEAD"), W.wr.split(U32.to_nat(want), bs), more)
@@ -259,7 +259,7 @@ def wr.s.reqlen(+req: W.wr.Req) -> U32:
     case W.wr.Req{m, v, p, raw, q, +hs, b, x}:
       W.wr.length(hs)
 
-def wr.s.read.at(~E: Data, ~app: E -> W.wr.Req -> IO(W.wr.Resp), ~pre: E -> W.wr.Req -> Maybe<&2, W.wr.Resp>, big: Bool, +env: E, +peer: String, sock: Socket, +req: W.wr.Req, +want: U32, +rest: List<&2, U32>, more: Socket -> W.wr.Cut -> IO(Socket)) -> IO(Socket):
+def wr.s.read.at(~E: Data, ~app: E -> W.wr.Req -> IO(W.wr.Resp), ~pre: E -> W.wr.Req -> IO(wr.Pre), big: Bool, +env: E, +peer: String, sock: Socket, +req: W.wr.Req, +want: U32, +rest: List<&2, U32>, more: Socket -> W.wr.Cut -> IO(Socket)) -> IO(Socket):
   match big:
     case True{}:
       wr.s.toolong(sock)
@@ -268,27 +268,196 @@ def wr.s.read.at(~E: Data, ~app: E -> W.wr.Req -> IO(W.wr.Resp), ~pre: E -> W.wr
         r : Socket & List<&2, U32> <- wr.s.body(4096n, sock, want, wr.s.len(rest, 0), [rest])
         wr.s.bodied(~E, ~app, ~pre, env, req, want, peer, r, more)
 
+# A body kept on disk
+# -------------------
+#
+# What a request's body is, before it is read, is the application's to say
+# (`wr.Pre`): read into memory (up to the server's `max`), or answered at
+# once and never read (then the connection ends, since its bytes were never
+# read), or written to a file (`wr.Spool`): a body up to `cap` bytes goes
+# to `path` (made new: one already there is no spool), piece by piece as it
+# comes, so it is never in memory whole; one over `cap` is answered `over`,
+# unread. The application is then asked with the body's place in the
+# request's headers, `x-wire-spool: PATH` (and `x-wire-spool-failed: 1`
+# when the file could not be made or written, or the connection ended
+# before the body did), and an empty body; headers of those names the
+# client sent are dropped. The file is the application's: it removes it.
+
+type wr.Pre is Data:
+  wr.Read{}
+  wr.Answer{resp: W.wr.Resp}
+  wr.Spool{path: String, cap: U32, over: W.wr.Resp}
+
+# what wr.serve's `pre` says, as a wr.Pre
+def wr.pre.of(m: Maybe<&2, W.wr.Resp>) -> wr.Pre:
+  match m:
+    case None{}:
+      wr.Read{}
+    case Some{r}:
+      wr.Answer{r}
+
+# the spool's end: the connection, the file (None: it was not made), whether
+# every write went, whether the whole body came, and the bytes that
+# followed it (the next request's)
+type wr.Sp is Type:
+  wr.Sp{sock: Socket, file: Maybe<&1, File>, wrote: Bool, whole: Bool, rest: List<&2, U32>}
+
+def wr.s.sp.done(sock: Socket, f: Maybe<&1, File>, +wrote: Bool, +whole: Bool, rest: List<&2, U32>) -> IO(wr.Sp):
+  IO.pure(wr.Sp, wr.Sp{sock, f, wrote, whole, rest})
+
+def wr.s.sp.wrote(r: File & Result<&1, &1, U32 & String, Unit>, more: Maybe<&1, File> -> Bool -> IO(wr.Sp)) -> IO(wr.Sp):
+  match r:
+    case (f, Done{u}):
+      more(Some{f}, True{})
+    case (f, Fail{e}):
+      more(Some{f}, False{})
+
+# bytes written when there is a file and nothing failed yet
+def wr.s.sp.write(f: Maybe<&1, File>, +wrote: Bool, bs: List<&2, U32>, more: Maybe<&1, File> -> Bool -> IO(wr.Sp)) -> IO(wr.Sp):
+  match f wrote:
+    case Some{g} True{}:
+      do IO<wr.Sp>:
+        r : File & Result<&1, &1, U32 & String, Unit> <- File.write_bytes(g, bs)
+        wr.s.sp.wrote(r, more)
+    case g w:
+      more(g, False{})
+
+# The loop's next turn: the connection, the file, whether every write went,
+# the bytes still to come, the piece in hand
+def wr.s.sp.K() -> Type:
+  Socket -> Maybe<&1, File> -> Bool -> U32 -> List<&2, U32> -> IO(wr.Sp)
+
+def wr.s.sp.recv(r: Socket & Result<&1, &1, U32 & String, Maybe<&1, List<&2, U32>>>, f: Maybe<&1, File>, +wrote: Bool, +left: U32, more: wr.s.sp.K()) -> IO(wr.Sp):
+  match r:
+    case (sock, Done{Some{bs}}):
+      more(sock, f, wrote, left, bs)
+    case (sock, x):
+      wr.s.sp.done(sock, f, wrote, False{}, [])
+
+def wr.s.sp.next.at(none: Bool, +left: U32, sock: Socket, f: Maybe<&1, File>, +wrote: Bool, more: wr.s.sp.K()) -> IO(wr.Sp):
+  match none:
+    case True{}:
+      wr.s.sp.done(sock, f, wrote, True{}, [])
+    case False{}:
+      do IO<wr.Sp>:
+        r : Socket & Result<&1, &1, U32 & String, Maybe<&1, List<&2, U32>>> <- TCP.recv_bytes(sock, U32.min(left, 65536))
+        wr.s.sp.recv(r, f, wrote, left, more)
+
+# a piece wholly the body's: written, then the next one asked for
+def wr.s.sp.all(sock: Socket, f: Maybe<&1, File>, +wrote: Bool, +left: U32, bs: List<&2, U32>, more: wr.s.sp.K()) -> IO(wr.Sp):
+  wr.s.sp.write(f, wrote, bs, g => w => wr.s.sp.next.at(U32.is_eq(left, 0), left, sock, g, w, more))
+
+# a piece that ends the body and begins what follows it
+def wr.s.sp.end(sock: Socket, f: Maybe<&1, File>, +wrote: Bool, cut: List<&2, U32> & List<&2, U32>) -> IO(wr.Sp):
+  match cut:
+    case (mine, rest):
+      wr.s.sp.write(f, wrote, mine, g => w => wr.s.sp.done(sock, g, w, True{}, rest))
+
+def wr.s.sp.at(over: Bool, sock: Socket, f: Maybe<&1, File>, +wrote: Bool, +left: U32, +n: U32, bs: List<&2, U32>, more: wr.s.sp.K()) -> IO(wr.Sp):
+  match over:
+    case True{}:
+      wr.s.sp.end(sock, f, wrote, W.wr.split(U32.to_nat(left), bs))
+    case False{}:
+      wr.s.sp.all(sock, f, wrote, (left - n : U32), bs, more)
+
+def wr.s.sp.sized(sock: Socket, f: Maybe<&1, File>, +wrote: Bool, +left: U32, +n: U32, bs: List<&2, U32>, more: wr.s.sp.K()) -> IO(wr.Sp):
+  wr.s.sp.at(U32.is_gt(n, left), sock, f, wrote, left, n, bs, more)
+
+# `left` bytes of the body still to come, `bs` the piece in hand, in at
+# most `fuel` pieces
+def wr.s.sp.go(fuel: Nat, sock: Socket, f: Maybe<&1, File>, +wrote: Bool, +left: U32, +bs: List<&2, U32>) -> IO(wr.Sp):
+  match fuel:
+    case 0n:
+      wr.s.sp.done(sock, f, wrote, False{}, [])
+    case 1n+p:
+      wr.s.sp.sized(sock, f, wrote, left, wr.s.len(bs, 0), bs, s => g => w => l => cs => wr.s.sp.go(p, s, g, w, l, cs))
+
+def wr.s.sp.opened(sock: Socket, r: Result<&1, &1, U32 & String, File>, +want: U32, rest: List<&2, U32>) -> IO(wr.Sp):
+  match r:
+    case Done{f}:
+      wr.s.sp.go(4000000000n, sock, Some{f}, True{}, want, rest)
+    case Fail{e}:
+      wr.s.sp.go(4000000000n, sock, None{}, False{}, want, rest)
+
+def wr.s.sp.close(f: Maybe<&1, File>) -> IO(Unit):
+  match f:
+    case Some{g}:
+      File.close(g)
+    case None{}:
+      IO.pure(Unit, Unit{})
+
+def wr.s.unspool.at(drop: Bool, h: W.wr.H, t: List<&2, W.wr.H>) -> List<&2, W.wr.H>:
+  match drop:
+    case True{}:
+      t
+    case False{}:
+      h <> t
+
+# the client's own x-wire-spool headers dropped
+def wr.s.unspool(hs: List<&2, W.wr.H>) -> List<&2, W.wr.H>:
+  match hs:
+    case Nil{}:
+      []
+    case Con{W.wr.H{+n, +v}, t}:
+      wr.s.unspool.at(String.starts_with(n, "x-wire-spool"), W.wr.H{n, v}, wr.s.unspool(t))
+
+# keep-alive, as the request asks
+def wr.s.keep.of(+req: W.wr.Req) -> Bool:
+  match req:
+    case W.wr.Req{m, +v, p, raw, q, +hs, b, x}:
+      W.wr.keep(v, hs)
+
+def wr.s.spool.hs(hs: List<&2, W.wr.H>, path: String, ok: Bool) -> List<&2, W.wr.H>:
+  List.append(&2, W.wr.H, wr.s.unspool(hs), W.wr.H{"x-wire-spool", path} <> Bool.pick(List<&2, W.wr.H>, ok, [], [W.wr.H{"x-wire-spool-failed", "1"}]))
+
+def wr.s.spool.req(req: W.wr.Req, path: String, ok: Bool, +peer: String) -> W.wr.Req:
+  match req:
+    case W.wr.Req{m, v, p, raw, q, hs, b, x}:
+      W.wr.req.with(W.wr.Req{m, v, p, raw, q, wr.s.spool.hs(hs, path, ok), [], x}, [], peer)
+
+def wr.s.spooled(~E: Data, ~app: E -> W.wr.Req -> IO(W.wr.Resp), +env: E, +req: W.wr.Req, +path: String, +peer: String, sp: wr.Sp, more: Socket -> W.wr.Cut -> IO(Socket)) -> IO(Socket):
+  match sp:
+    case wr.Sp{sock, f, +wrote, +whole, rest}:
+      do IO<Socket>:
+        wr.s.sp.close(f)
+        resp : W.wr.Resp <- app(env, wr.s.spool.req(req, path, wrote && whole, peer))
+        wr.s.answered(sock, resp, wr.s.keep.of(req) && whole, String.eq(W.wr.req.method(req), "HEAD"), rest, more)
+
+def wr.s.spool.at(~E: Data, ~app: E -> W.wr.Req -> IO(W.wr.Resp), big: Bool, over: W.wr.Resp, +path: String, +env: E, +peer: String, sock: Socket, +req: W.wr.Req, +want: U32, +rest: List<&2, U32>, more: Socket -> W.wr.Cut -> IO(Socket)) -> IO(Socket):
+  match big:
+    case True{}:
+      wr.s.send(sock, over, False{}, String.eq(W.wr.req.method(req), "HEAD"))
+    case False{}:
+      do IO<Socket>:
+        f : Result<&1, &1, U32 & String, File> <- File.open(path, "x")
+        sp : wr.Sp <- wr.s.sp.opened(sock, f, want, rest)
+        wr.s.spooled(~E, ~app, env, req, path, peer, sp, more)
+
 # answered before its body is read (the application's `pre` said so: a
 # refusal, as a middleware that will not read a body), then the connection
-# ends, since the body was never read
-def wr.s.read.pre(~E: Data, ~app: E -> W.wr.Req -> IO(W.wr.Resp), ~pre: E -> W.wr.Req -> Maybe<&2, W.wr.Resp>, m: Maybe<&2, W.wr.Resp>, +env: E, +max: U32, +peer: String, sock: Socket, +req: W.wr.Req, +want: U32, +rest: List<&2, U32>, more: Socket -> W.wr.Cut -> IO(Socket)) -> IO(Socket):
+# ends, since the body was never read; or its body kept on disk; or read
+def wr.s.read.pre(~E: Data, ~app: E -> W.wr.Req -> IO(W.wr.Resp), ~pre: E -> W.wr.Req -> IO(wr.Pre), m: wr.Pre, +env: E, +max: U32, +peer: String, sock: Socket, +req: W.wr.Req, +want: U32, +rest: List<&2, U32>, more: Socket -> W.wr.Cut -> IO(Socket)) -> IO(Socket):
   match m:
-    case Some{r}:
+    case wr.Answer{r}:
       wr.s.send(sock, r, False{}, String.eq(W.wr.req.method(req), "HEAD"))
-    case None{}:
+    case wr.Spool{path, +cap, over}:
+      wr.s.spool.at(~E, ~app, U32.is_gt(want, cap), over, path, env, peer, sock, req, want, rest, more)
+    case wr.Read{}:
       wr.s.read.at(~E, ~app, ~pre, U32.is_gt(want, max), env, peer, sock, req, want, rest, more)
 
-def wr.s.read.len(~E: Data, ~app: E -> W.wr.Req -> IO(W.wr.Resp), ~pre: E -> W.wr.Req -> Maybe<&2, W.wr.Resp>, +env: E, +max: U32, +peer: String, sock: Socket, +req: W.wr.Req, +want: U32, +rest: List<&2, U32>, more: Socket -> W.wr.Cut -> IO(Socket)) -> IO(Socket):
-  wr.s.read.pre(~E, ~app, ~pre, pre(env, req), env, max, peer, sock, req, want, rest, more)
+def wr.s.read.len(~E: Data, ~app: E -> W.wr.Req -> IO(W.wr.Resp), ~pre: E -> W.wr.Req -> IO(wr.Pre), +env: E, +max: U32, +peer: String, sock: Socket, +req: W.wr.Req, +want: U32, +rest: List<&2, U32>, more: Socket -> W.wr.Cut -> IO(Socket)) -> IO(Socket):
+  do IO<Socket>:
+    m : wr.Pre <- pre(env, req)
+    wr.s.read.pre(~E, ~app, ~pre, m, env, max, peer, sock, req, want, rest, more)
 
-def wr.s.read(~E: Data, ~app: E -> W.wr.Req -> IO(W.wr.Resp), ~pre: E -> W.wr.Req -> Maybe<&2, W.wr.Resp>, +env: E, +max: U32, +peer: String, sock: Socket, m: Maybe<&2, W.wr.Req>, +rest: List<&2, U32>, more: Socket -> W.wr.Cut -> IO(Socket)) -> IO(Socket):
+def wr.s.read(~E: Data, ~app: E -> W.wr.Req -> IO(W.wr.Resp), ~pre: E -> W.wr.Req -> IO(wr.Pre), +env: E, +max: U32, +peer: String, sock: Socket, m: Maybe<&2, W.wr.Req>, +rest: List<&2, U32>, more: Socket -> W.wr.Cut -> IO(Socket)) -> IO(Socket):
   match m:
     case None{}:
       wr.s.send(sock, W.wr.text(400, "that is no request"), False{}, False{})
     case Some{+req}:
       wr.s.read.len(~E, ~app, ~pre, env, max, peer, sock, req, wr.s.reqlen(req), rest, more)
 
-def wr.s.headed(~E: Data, ~app: E -> W.wr.Req -> IO(W.wr.Resp), ~pre: E -> W.wr.Req -> Maybe<&2, W.wr.Resp>, +env: E, +max: U32, +peer: String, r: Socket & W.wr.Cut, more: Socket -> W.wr.Cut -> IO(Socket)) -> IO(Socket):
+def wr.s.headed(~E: Data, ~app: E -> W.wr.Req -> IO(W.wr.Resp), ~pre: E -> W.wr.Req -> IO(wr.Pre), +env: E, +max: U32, +peer: String, r: Socket & W.wr.Cut, more: Socket -> W.wr.Cut -> IO(Socket)) -> IO(Socket):
   match r:
     case (sock, W.wr.More{rev, seen}):
       IO.pure(Socket, sock)
@@ -296,7 +465,7 @@ def wr.s.headed(~E: Data, ~app: E -> W.wr.Req -> IO(W.wr.Resp), ~pre: E -> W.wr.
       wr.s.read(~E, ~app, ~pre, env, max, peer, sock, W.wr.req(h), rest, more)
 
 # the requests of a connection, at most `fuel` of them
-def wr.s.conn(~E: Data, ~app: E -> W.wr.Req -> IO(W.wr.Resp), ~pre: E -> W.wr.Req -> Maybe<&2, W.wr.Resp>, fuel: Nat, sock: Socket, c: W.wr.Cut, +env: E, +max: U32, +peer: String) -> IO(Socket):
+def wr.s.conn(~E: Data, ~app: E -> W.wr.Req -> IO(W.wr.Resp), ~pre: E -> W.wr.Req -> IO(wr.Pre), fuel: Nat, sock: Socket, c: W.wr.Cut, +env: E, +max: U32, +peer: String) -> IO(Socket):
   match fuel:
     case 0n:
       IO.pure(Socket, sock)
@@ -305,14 +474,14 @@ def wr.s.conn(~E: Data, ~app: E -> W.wr.Req -> IO(W.wr.Resp), ~pre: E -> W.wr.Re
         r : Socket & W.wr.Cut <- wr.s.head(64n, sock, c)
         wr.s.headed(~E, ~app, ~pre, env, max, peer, r, s => c2 => wr.s.conn(~E, ~app, ~pre, p, s, c2, env, max, peer))
 
-def wr.s.peered(~E: Data, ~app: E -> W.wr.Req -> IO(W.wr.Resp), ~pre: E -> W.wr.Req -> Maybe<&2, W.wr.Resp>, +env: E, +max: U32, r: Socket & String) -> IO(Unit):
+def wr.s.peered(~E: Data, ~app: E -> W.wr.Req -> IO(W.wr.Resp), ~pre: E -> W.wr.Req -> IO(wr.Pre), +env: E, +max: U32, r: Socket & String) -> IO(Unit):
   match r:
     case (sock, +peer):
       do IO<Unit>:
         s : Socket <- wr.s.conn(~E, ~app, ~pre, 1000000n, sock, W.wr.More{[], 0}, env, max, peer)
         Socket.close(s)
 
-def wr.s.one(~E: Data, ~app: E -> W.wr.Req -> IO(W.wr.Resp), ~pre: E -> W.wr.Req -> Maybe<&2, W.wr.Resp>, +env: E, +max: U32, sock: Socket) -> IO(Unit):
+def wr.s.one(~E: Data, ~app: E -> W.wr.Req -> IO(W.wr.Resp), ~pre: E -> W.wr.Req -> IO(wr.Pre), +env: E, +max: U32, sock: Socket) -> IO(Unit):
   do IO<Unit>:
     r : Socket & String <- wr.peer(sock)
     wr.s.peered(~E, ~app, ~pre, env, max, r)
@@ -320,7 +489,7 @@ def wr.s.one(~E: Data, ~app: E -> W.wr.Req -> IO(W.wr.Resp), ~pre: E -> W.wr.Req
 # The listener
 # ------------
 
-def wr.s.accepted(~E: Data, ~app: E -> W.wr.Req -> IO(W.wr.Resp), ~pre: E -> W.wr.Req -> Maybe<&2, W.wr.Resp>, l: Listener, +env: E, +max: U32, r: Result<&1, &1, U32 & String, Socket>, more: Listener -> IO(Listener)) -> IO(Listener):
+def wr.s.accepted(~E: Data, ~app: E -> W.wr.Req -> IO(W.wr.Resp), ~pre: E -> W.wr.Req -> IO(wr.Pre), l: Listener, +env: E, +max: U32, r: Result<&1, &1, U32 & String, Socket>, more: Listener -> IO(Listener)) -> IO(Listener):
   match r:
     case Fail{e}:
       more(l)
@@ -329,20 +498,25 @@ def wr.s.accepted(~E: Data, ~app: E -> W.wr.Req -> IO(W.wr.Resp), ~pre: E -> W.w
         IO.spawn(Unit, wr.s.one(~E, ~app, ~pre, env, max, sock))
         more(l)
 
-def wr.s.accept(~E: Data, ~app: E -> W.wr.Req -> IO(W.wr.Resp), ~pre: E -> W.wr.Req -> Maybe<&2, W.wr.Resp>, r: Listener & Result<&1, &1, U32 & String, Socket>, +env: E, +max: U32, more: Listener -> IO(Listener)) -> IO(Listener):
+def wr.s.accept(~E: Data, ~app: E -> W.wr.Req -> IO(W.wr.Resp), ~pre: E -> W.wr.Req -> IO(wr.Pre), r: Listener & Result<&1, &1, U32 & String, Socket>, +env: E, +max: U32, more: Listener -> IO(Listener)) -> IO(Listener):
   match r:
     case (l, res):
       wr.s.accepted(~E, ~app, ~pre, l, env, max, res, more)
 
 # connections, one after another, `fuel` of them (Bend's loops end; a
-# server's counts down what the world sends it); max: the longest body read;
-# pre: what the application answers to a request before its body is read
-# (None: read it, then ask app)
-def wr.serve(~E: Data, ~app: E -> W.wr.Req -> IO(W.wr.Resp), ~pre: E -> W.wr.Req -> Maybe<&2, W.wr.Resp>, fuel: Nat, l: Listener, +env: E, +max: U32) -> IO(Listener):
+# server's counts down what the world sends it); max: the longest body read
+# into memory; pre: what the application says of a request before its body
+# is read (wr.Pre: read it, answer it unread, or keep it on disk)
+def wr.serve.with(~E: Data, ~app: E -> W.wr.Req -> IO(W.wr.Resp), ~pre: E -> W.wr.Req -> IO(wr.Pre), fuel: Nat, l: Listener, +env: E, +max: U32) -> IO(Listener):
   match fuel:
     case 0n:
       IO.pure(Listener, l)
     case 1n+p:
       do IO<Listener>:
         r : Listener & Result<&1, &1, U32 & String, Socket> <- TCP.accept(l)
-        wr.s.accept(~E, ~app, ~pre, r, env, max, l2 => wr.serve(~E, ~app, ~pre, p, l2, env, max))
+        wr.s.accept(~E, ~app, ~pre, r, env, max, l2 => wr.serve.with(~E, ~app, ~pre, p, l2, env, max))
+
+# the same, `pre` saying only what is answered before a body is read
+# (None: read it, then ask app)
+def wr.serve(~E: Data, ~app: E -> W.wr.Req -> IO(W.wr.Resp), ~pre: E -> W.wr.Req -> Maybe<&2, W.wr.Resp>, fuel: Nat, l: Listener, +env: E, +max: U32) -> IO(Listener):
+  wr.serve.with(~E, ~app, ~(e => r => IO.pure(wr.Pre, wr.pre.of(pre(e, r)))), fuel, l, env, max)

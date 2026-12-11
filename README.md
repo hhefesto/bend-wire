@@ -47,6 +47,48 @@ reason-header-sent, each caught.
 has no way to ask who is at the other end of a socket). `Serve.bend` uses
 it, so it checks with SOME PROOFS FAIL; the laws import only `Wire.bend`.
 
+**A body kept on disk.** `wr.serve.with` takes a `pre` in IO that says,
+for each request before its body is read, a `wr.Pre`: read it into memory
+(`wr.Read`, up to the server's `max`), answer it unread (`wr.Answer`: the
+connection then ends), or keep it in a file (`wr.Spool{path, cap, over}`):
+a body up to `cap` bytes goes to `path` (opened with "x": a file already
+there is no spool) in pieces as they come, never in memory whole; one over
+`cap` is answered `over`, unread. The application then gets the request
+with an empty body and the file's place in a header, `x-wire-spool: PATH`
+(with `x-wire-spool-failed: 1` when the file could not be made or written,
+or the connection ended first); headers of those names a client sent are
+dropped. The file is the application's to remove. `wr.serve` is
+`wr.serve.with` whose `pre` only answers or reads. Not parallel: one
+connection's bytes come in order (150 MB spooled in about 3 s).
+`probe/Spool.bend` is a server to try it on.
+
+
+## Form.bend: a request's form (wai-extra's parseRequestBodyEx)
+
+`fm.parse(path, size, kind, opts)` reads a form from a body in a file (the
+spool): `application/x-www-form-urlencoded` as a query's fields,
+`multipart/form-data` as wai-extra 3.1.18 reads it (servant-multipart
+hands it the body): a line skipped, a part's header lines up to an empty
+one, its Content-Disposition's `name` (none: the part is passed over) and
+`filename` (a file; its Content-Type, or `application/octet-stream`), its
+bytes up to the next `--BOUNDARY` after them less one line end. A file's
+bytes stay in the body's file (`fm.File{.., off, size}`; `fm.save` copies
+them out). wai-extra's limits (`fm.opts`, `defaultParseRequestBodyOptions`
+with a file cap) are thrown as warp answers them: a line over its length
+431, a part over its size 413, a name too long, too many files or header
+lines, the fields' total over its limit 500. One measure is warp's alone:
+how the body came in pieces (wai-extra counts a part's bytes per piece);
+here what follows a part counts up to 16384 bytes (warp's buffer).
+
+Where the boundaries are is found first: `fm.scan` reads the body in
+batches of 16 pieces of 512 KB and searches the pieces in parallel (each
+with its own copy of the boundary: a shared one would cost every lane
+atomics); reading stays sequential (one file). 150 MB: about 2 s.
+Checked against the Haskell (servant-multipart, wai-extra, warp) through
+xpsOasis's server compare (its installers' uploads: fields missing,
+repeated, not UTF-8, bodies cut short, sizes at and over the cap);
+`probe/Form.bend` prints a body's form, `probe/Scan.bend` times the scan.
+
 
 ## Url.bend: a URL's pieces (http-types' urlEncode, Data.Text's decodeUtf8')
 
@@ -87,6 +129,7 @@ Its C effects (`effs/`) are built in by `bend FILE.bend -o BINARY` (clang).
 **Checks** (`nix flake check`, with the pinned Bend 2.0.39):
 `bend PROOF.bend --verdict` (its laws, rechecked by the BendTT kernel);
 `./mutants.sh` (each mistake in `probe/mutants/` caught by the laws);
-`bend FILE.bend --check-only` on each module.
+`bend FILE.bend --check-only` on each module (Wire, Url, Form; Serve with
+its foreign effect).
 
 **License**: MIT (`LICENSE`).
