@@ -20,7 +20,10 @@ Content-Length (and `Connection: close` when the request asked for it or
 was HTTP/1.0); before a body is read the application may answer instead
 (`pre`: a refusal, as Api.hs's bodyLimit middleware), and the connection
 then ends; a body is text, bytes, or a range of a file sent in 64 KB
-pieces; HEAD gets the head only.
+pieces; HEAD gets the head only. A status line's reason phrase is
+http-types' for its code ("" for a code it does not name), or the
+application's own (`wr.said`: a `:reason` header, never written as one, as
+a WAI application says one with `mkStatus`).
 
 **Laws** (`LAWS.bend`, proved in `PROOF.bend`, `--verdict` too):
 
@@ -32,11 +35,13 @@ pieces; HEAD gets the head only.
 - `query_fields`: a query's fields are separated by `&` or `;`, a value's
   `+` is a space, a field with no `=` has no value, the first of a name is
   the one read.
+- `head_reason`: a status line says http-types' phrase for its code, or the
+  application's own, which is not written as a header.
 - `mid_id_left`, `mid_id_right`, `mid_assoc`: middlewares form a monoid.
 
 Mutants (`./mutants.sh`): feed-forgets-seen, feed-drops-rest,
-body-eats-next, id-answers-500, then-not-assoc, query-amp-only, each
-caught.
+body-eats-next, id-answers-500, then-not-assoc, query-amp-only,
+reason-header-sent, each caught.
 
 **Outside Bend**: `effs/wire.c`, one call, getpeername(2) (`wr.peer`: Base
 has no way to ask who is at the other end of a socket). `Serve.bend` uses

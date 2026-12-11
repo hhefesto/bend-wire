@@ -1,0 +1,11 @@
+--- a/Wire.bend	2026-12-11 04:18:58.583656566 -0600
++++ b/Wire.bend	2026-12-11 04:18:59.686007573 -0600
+@@ -580,7 +580,7 @@
+ 
+ # the head of a response with a body of n bytes
+ def wr.head(+status: U32, +hs: List<&2, wr.H>, +n: U32, keep: Bool) -> String:
+-  "HTTP/1.1 " ++ U32.show(status) ++ " " ++ Maybe.default(&2, String, wr.reason.of(hs), wr.reason(status)) ++ "\r\n" ++ wr.headers.text(wr.sent(hs))
++  "HTTP/1.1 " ++ U32.show(status) ++ " " ++ Maybe.default(&2, String, wr.reason.of(hs), wr.reason(status)) ++ "\r\n" ++ wr.headers.text(hs)
+     ++ "Content-Length: " ++ U32.show(n) ++ "\r\n" ++ wr.conn.line(keep) ++ "\r\n"
+ 
+ # Responses

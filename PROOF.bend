@@ -53,6 +53,10 @@ def Laws.body_then(body, rest):
 def Laws.query_fields():
   {==}
 
+# head_reason: by computing
+def Laws.head_reason():
+  {==}
+
 def Laws.mid_id_left(m, app, r):
   {==}
 

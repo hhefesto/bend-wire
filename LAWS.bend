@@ -37,6 +37,13 @@ law body_then:
 law query_fields:
   {[W.wr.param(W.wr.query("a=1;b=2&c=3+4;d&a=5"), "b"), W.wr.param(W.wr.query("a=1;b=2&c=3+4;d&a=5"), "c"), W.wr.param(W.wr.query("a=1;b=2&c=3+4;d&a=5"), "d"), W.wr.param(W.wr.query("a=1;b=2&c=3+4;d&a=5"), "a")] == [Some{"2"}, Some{"3 4"}, None{}, Some{"1"}] : List<&2, Maybe<&2, String>>}
 
+# A status line says http-types' phrase for its code ("" for a code it does
+# not name), or the application's own (`:reason`), which is never written
+# as a header
+law head_reason:
+  {[W.wr.head(403, [W.wr.H{"A", "b"}], 0, True{}), W.wr.head(406, [W.wr.H{"A", "b"}, W.wr.H{":reason", "XK-12"}], 0, True{}), W.wr.head(299, [], 2, False{})]
+     == ["HTTP/1.1 403 Forbidden\r\nA: b\r\nContent-Length: 0\r\n\r\n", "HTTP/1.1 406 XK-12\r\nA: b\r\nContent-Length: 0\r\n\r\n", "HTTP/1.1 299 \r\nContent-Length: 2\r\nConnection: close\r\n\r\n"] : List<&2, String>}
+
 # Middlewares: the identity and composition, a monoid (on every application
 # and request: functions are equal when they agree)
 law mid_id_left:

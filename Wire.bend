@@ -501,43 +501,59 @@ def wr.keep(+v: String, +hs: List<&2, wr.H>) -> Bool:
 # The response written
 # --------------------
 
-def wr.reason.more.at(a: Bool, b: Bool, c: Bool, d: Bool, e: Bool) -> String:
-  match a b c d e:
-    case True{} _ _ _ _:
-      "Method Not Allowed"
-    case False{} True{} _ _ _:
-      "Length Required"
-    case False{} False{} True{} _ _:
-      "Payload Too Large"
-    case False{} False{} False{} True{} _:
-      "Too Many Requests"
-    case False{} False{} False{} False{} True{}:
-      "Internal Server Error"
-    case _ _ _ _ _:
-      "Status"
+# A status line's reason phrase. A status is its code and its phrase
+# (http-types' Status): the phrase is http-types' for the codes it names
+# (what warp writes for a status made by its name, and servant's errors
+# for the codes a server answers), "" for one it does not name; an
+# application says a phrase of its own with a `:reason` header (wr.said),
+# which goes in the status line and is never written as a header (no
+# header's name has a ":"), as a WAI application says one with mkStatus.
+def wr.reasons() -> List<&2, wr.Two>:
+  [ wr.Two{"100", "Continue"}, wr.Two{"101", "Switching Protocols"}, wr.Two{"200", "OK"}, wr.Two{"201", "Created"}, wr.Two{"202", "Accepted"}
+  , wr.Two{"203", "Non-Authoritative Information"}, wr.Two{"204", "No Content"}, wr.Two{"205", "Reset Content"}, wr.Two{"206", "Partial Content"}
+  , wr.Two{"300", "Multiple Choices"}, wr.Two{"301", "Moved Permanently"}, wr.Two{"302", "Found"}, wr.Two{"303", "See Other"}, wr.Two{"304", "Not Modified"}
+  , wr.Two{"305", "Use Proxy"}, wr.Two{"307", "Temporary Redirect"}, wr.Two{"308", "Permanent Redirect"}, wr.Two{"400", "Bad Request"}
+  , wr.Two{"401", "Unauthorized"}, wr.Two{"402", "Payment Required"}, wr.Two{"403", "Forbidden"}, wr.Two{"404", "Not Found"}
+  , wr.Two{"405", "Method Not Allowed"}, wr.Two{"406", "Not Acceptable"}, wr.Two{"407", "Proxy Authentication Required"}, wr.Two{"408", "Request Timeout"}
+  , wr.Two{"409", "Conflict"}, wr.Two{"410", "Gone"}, wr.Two{"411", "Length Required"}, wr.Two{"412", "Precondition Failed"}
+  , wr.Two{"413", "Request Entity Too Large"}, wr.Two{"414", "Request-URI Too Long"}, wr.Two{"415", "Unsupported Media Type"}
+  , wr.Two{"416", "Requested Range Not Satisfiable"}, wr.Two{"417", "Expectation Failed"}, wr.Two{"418", "I'm a teapot"}, wr.Two{"422", "Unprocessable Entity"}
+  , wr.Two{"426", "Upgrade Required"}, wr.Two{"428", "Precondition Required"}, wr.Two{"429", "Too Many Requests"}, wr.Two{"431", "Request Header Fields Too Large"}
+  , wr.Two{"500", "Internal Server Error"}, wr.Two{"501", "Not Implemented"}, wr.Two{"502", "Bad Gateway"}, wr.Two{"503", "Service Unavailable"}
+  , wr.Two{"504", "Gateway Timeout"}, wr.Two{"505", "HTTP Version Not Supported"}, wr.Two{"511", "Network Authentication Required"} ]
 
-def wr.reason.more(+s: U32) -> String:
-  wr.reason.more.at(U32.is_eq(s, 405), U32.is_eq(s, 411), U32.is_eq(s, 413), U32.is_eq(s, 429), U32.is_eq(s, 500))
-
-def wr.reason.at(a: Bool, b: Bool, c: Bool, d: Bool, e: Bool, f: Bool, +s: U32) -> String:
-  match a b c d e f:
-    case True{} _ _ _ _ _:
-      "OK"
-    case False{} True{} _ _ _ _:
-      "No Content"
-    case False{} False{} True{} _ _ _:
-      "Found"
-    case False{} False{} False{} True{} _ _:
-      "Bad Request"
-    case False{} False{} False{} False{} True{} _:
-      "Unauthorized"
-    case False{} False{} False{} False{} False{} True{}:
-      "Not Found"
-    case _ _ _ _ _ _:
-      wr.reason.more(s)
+def wr.reason.in(xs: List<&2, wr.Two>, +code: String) -> String:
+  match xs:
+    case Nil{}:
+      ""
+    case Con{wr.Two{+c, +r}, +t}:
+      wr.if(String, String.eq(c, code), u => r, u => wr.reason.in(t, code))
 
 def wr.reason(+s: U32) -> String:
-  wr.reason.at(U32.is_eq(s, 200), U32.is_eq(s, 204), U32.is_eq(s, 302), U32.is_eq(s, 400), U32.is_eq(s, 401), U32.is_eq(s, 404), s)
+  wr.reason.in(wr.reasons(), U32.show(s))
+
+# the phrase a response's `:reason` header says (its first), None when it
+# has none
+def wr.reason.of(hs: List<&2, wr.H>) -> Maybe<&2, String>:
+  match hs:
+    case Nil{}:
+      None{}
+    case Con{wr.H{+n, +v}, +t}:
+      wr.if(Maybe<&2, String>, String.eq(n, ":reason"), u => Some{v}, u => wr.reason.of(t))
+
+# the headers written: every one but `:reason`
+def wr.sent(hs: List<&2, wr.H>) -> List<&2, wr.H>:
+  match hs:
+    case Nil{}:
+      []
+    case Con{wr.H{+n, +v}, +t}:
+      wr.if(List<&2, wr.H>, String.eq(n, ":reason"), u => wr.sent(t), u => wr.H{n, v} <> wr.sent(t))
+
+# a response whose status line says this phrase
+def wr.said(r: wr.Resp, reason: String) -> wr.Resp:
+  match r:
+    case wr.Resp{s, hs, b}:
+      wr.Resp{s, wr.H{":reason", reason} <> hs, b}
 
 def wr.body.len(b: wr.Body) -> wr.Body & U32:
   match b:
@@ -563,8 +579,8 @@ def wr.conn.line(keep: Bool) -> String:
       "Connection: close\r\n"
 
 # the head of a response with a body of n bytes
-def wr.head(+status: U32, hs: List<&2, wr.H>, +n: U32, keep: Bool) -> String:
-  "HTTP/1.1 " ++ U32.show(status) ++ " " ++ wr.reason(status) ++ "\r\n" ++ wr.headers.text(hs)
+def wr.head(+status: U32, +hs: List<&2, wr.H>, +n: U32, keep: Bool) -> String:
+  "HTTP/1.1 " ++ U32.show(status) ++ " " ++ Maybe.default(&2, String, wr.reason.of(hs), wr.reason(status)) ++ "\r\n" ++ wr.headers.text(wr.sent(hs))
     ++ "Content-Length: " ++ U32.show(n) ++ "\r\n" ++ wr.conn.line(keep) ++ "\r\n"
 
 # Responses
