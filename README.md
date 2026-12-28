@@ -109,6 +109,17 @@ decoded); `url.id` an id's decimal digits as their canonical text ("007" is
 whose pattern the segments fit decides, as a Haskell `case` over the
 segments does, so a row that fits and makes nothing is no route.
 
+`url.mailto(to, subject, body)` writes a mailto: link (RFC 6068): the
+address with its `@` kept, the subject and the body as
+`encodeURIComponent` writes them, the body's line breaks as `%0D%0A`, an
+empty one left out; followed (bend-frp's `Visit`), it opens the reader's
+mail app with them filled in, which is how a page with no server of its
+own sends a contact form. `url.email.valid` is HTML's `<input
+type=email>` rule (WHATWG's, the one jQuery Validation's `email` checks):
+a local part of `` A-Z a-z 0-9 .!#$%&'*+/=?^_`{|}~- ``, an `@`, then labels of
+1 to 63 letters, digits and `-` (not first or last) between dots; ASCII
+only, no top-level domain asked for.
+
 Every walk over a text is a tail call, a loop in JavaScript: a page runs
 these in a browser, where an iPhone's stack is small. `probe/Url.bend`
 checks them against worked values, natively and as JavaScript on a 256 KB

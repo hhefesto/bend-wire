@@ -3,7 +3,8 @@ import ../Url.bend as U
 
 # Url.bend against worked values: http-types/Data.Text's answers for a
 # segment's %-encoding and strict decoding, an id's digits, a query's
-# fields, a route table's first fit.   bend probe/Url.bend
+# fields, a route table's first fit; mailto: links (RFC 6068) and
+# e-mail addresses as <input type=email> takes them.   bend probe/Url.bend
 
 type T is Data:
   T{+name: String, +ok: Bool}
@@ -22,6 +23,12 @@ def enc(+s: String, +want: String) -> T:
 
 def comp(+s: String, +want: String) -> T:
   T{"comp " ++ s, String.eq(U.url.enc.component(s), want)}
+
+def mailto(+to: String, +s: String, +b: String, +want: String) -> T:
+  T{"mailto " ++ to ++ " " ++ s, String.eq(U.url.mailto(to, s, b), want)}
+
+def email(+s: String, want: Bool) -> T:
+  T{"email " ++ s, Bool.not(Bool.xor(U.url.email.valid(s), want))}
 
 def dec(+s: String, +want: Maybe<&2, String>) -> T:
   T{"dec " ++ s, m.eq(U.url.dec(s), want)}
@@ -52,6 +59,14 @@ def cases() -> List<&2, T>:
    comp("", ""), comp("aZ09-._~!'()*", "aZ09-._~!'()*"), comp("a b\nc", "a%20b%0Ac"),
    comp("Mensaje\nDe: José ¡hola!", "Mensaje%0ADe%3A%20Jos%C3%A9%20%C2%A1hola!"),
    comp("+?#&=/,;:@$", "%2B%3F%23%26%3D%2F%2C%3B%3A%40%24"), comp("😀", "%F0%9F%98%80"),
+   mailto("contacto@adyza.com", "Contacto: José", "Hola\nmundo", "mailto:contacto@adyza.com?subject=Contacto%3A%20Jos%C3%A9&body=Hola%0D%0Amundo"),
+   mailto("a@b", "", "x\r\ny", "mailto:a@b?body=x%0D%0Ay"), mailto("a@b", "s", "", "mailto:a@b?subject=s"),
+   mailto("a@b", "", "", "mailto:a@b"), mailto("a b@c?d", "&=", "100%", "mailto:a%20b@c%3Fd?subject=%26%3D&body=100%25"),
+   email("contacto@adyza.com", True{}), email("a@b", True{}), email("a.b+c@x-y.example.mx", True{}),
+   email("!#$%&'*+/=?^_`{|}~-@a", True{}), email("a@" ++ String.repeat("b", 63n) ++ ".mx", True{}),
+   email("", False{}), email("@adyza.com", False{}), email("a@", False{}), email("a@@b", False{}), email("a@b.", False{}),
+   email("a@.b", False{}), email("a@-b", False{}), email("a@b-", False{}), email("a@b..c", False{}), email("a b@c", False{}),
+   email("josé@x.mx", False{}), email("a@b_c", False{}), email("a@" ++ String.repeat("b", 64n) ++ ".mx", False{}),
    dec("a%20b", Some{"a b"}), dec("a+b", Some{"a+b"}), dec("%c3%a9", Some{"é"}), dec("%F0%9F%98%80", Some{"😀"}),
    dec("é", Some{"é"}), dec("%", None{}), dec("%2", None{}), dec("%GG", None{}), dec("%C3", None{}),
    dec("%C0%AF", None{}), dec("%ED%A0%80", None{}), dec("%F4%90%80%80", None{}), dec("%FF", None{}), dec("%80", None{}),

@@ -511,3 +511,147 @@ def url.route(-A: Data, rows: List<&1, url.Row<A>>, +ss: List<&2, String>) -> Ma
       None{}
     case Con{url.Row{p, mk}, t}:
       url.row.at(A, url.pat(p, ss, []), mk, u => url.route(A, t, ss))
+
+# mailto: links (RFC 6068) and e-mail addresses
+# ----------------------------------------------
+
+# an address's bytes as encodeURIComponent writes them, but its @ kept
+def url.addr.bytes(bs: List<&2, U32>, acc: String) -> String:
+  match bs:
+    case Nil{}:
+      acc
+    case Con{+b, t}:
+      url.addr.bytes(t, url.enc.byte(url.comp.plain(b) || U32.is_eq(b, 64), b, acc))
+
+def url.addr.go(s: String, acc: String) -> String:
+  match s:
+    case SNil{}:
+      url.rev.s(acc, "")
+    case SCon{Chr{+c}, t}:
+      url.addr.go(t, url.addr.bytes(url.u8(c), acc))
+
+# a character onto acc (reversed), a body's line breaks as RFC 6068 asks
+# them: a CR left out, an LF written CR LF
+def url.crlf.at(cr: Bool, lf: Bool, +c: U32, acc: String) -> String:
+  match cr lf:
+    case True{} _:
+      acc
+    case False{} True{}:
+      SCon{Chr{10}, SCon{Chr{13}, acc}}
+    case False{} False{}:
+      SCon{Chr{c}, acc}
+
+def url.crlf.go(s: String, acc: String) -> String:
+  match s:
+    case SNil{}:
+      url.rev.s(acc, "")
+    case SCon{Chr{+c}, t}:
+      url.crlf.go(t, url.crlf.at(U32.is_eq(c, 13), U32.is_eq(c, 10), c, acc))
+
+def url.mailto.field(+name: String, +v: String, empty: Bool) -> String:
+  match empty:
+    case True{}:
+      ""
+    case False{}:
+      name ++ "=" ++ url.enc.component(v)
+
+def url.mailto.q.at(ae: Bool, be: Bool, +a: String, +b: String) -> String:
+  match ae be:
+    case True{} True{}:
+      ""
+    case True{} False{}:
+      "?" ++ b
+    case False{} True{}:
+      "?" ++ a
+    case False{} False{}:
+      "?" ++ a ++ "&" ++ b
+
+def url.mailto.q(+a: String, +b: String) -> String:
+  url.mailto.q.at(String.eq(a, ""), String.eq(b, ""), a, b)
+
+# A mailto: link (RFC 6068) to an address, with a subject and a body: the
+# address as written but for bytes a URL cannot carry (its @ kept), the
+# subject and the body as encodeURIComponent writes them, the body's line
+# breaks as %0D%0A; an empty subject or body left out. Followed, it opens
+# the reader's mail app at a message to the address, those filled in: a
+# contact form a page without a server of its own sends.
+def url.mailto(+to: String, +subject: String, +body: String) -> String:
+  "mailto:" ++ url.addr.go(to, "")
+    ++ url.mailto.q(url.mailto.field("subject", subject, String.eq(subject, "")),
+                    url.mailto.field("body", url.crlf.go(body, ""), String.eq(body, "")))
+
+# A-Z a-z 0-9
+def url.alnum(+b: U32) -> Bool:
+  (U32.is_ge(b, 65) && U32.is_le(b, 90)) || (U32.is_ge(b, 97) && U32.is_le(b, 122))
+    || (U32.is_ge(b, 48) && U32.is_le(b, 57))
+
+# a character an address's local part may have: A-Z a-z 0-9 and
+# . ! # $ % & ' * + / = ? ^ _ ` { | } ~ -
+def url.email.atext(+b: U32) -> Bool:
+  url.alnum(b) || U32.is_eq(b, 46) || U32.is_eq(b, 33) || (U32.is_ge(b, 35) && U32.is_le(b, 39))
+    || U32.is_eq(b, 42) || U32.is_eq(b, 43) || U32.is_eq(b, 47) || U32.is_eq(b, 61)
+    || U32.is_eq(b, 63) || (U32.is_ge(b, 94) && U32.is_le(b, 96))
+    || (U32.is_ge(b, 123) && U32.is_le(b, 126)) || U32.is_eq(b, 45)
+
+# an address read so far: in its local part (whether a character was
+# read); in a label of its domain (its length, whether its last character
+# was -); not an address
+type url.Em is Data:
+  url.EmLocal{+any: Bool}
+  url.EmLabel{+len: U32, +dash: Bool}
+  url.EmBad{}
+
+def url.em.local(at: Bool, ok: Bool, any: Bool) -> url.Em:
+  match at ok:
+    case True{} _:
+      Bool.pick(url.Em, any, url.EmLabel{0, False{}}, url.EmBad{})
+    case False{} True{}:
+      url.EmLocal{True{}}
+    case False{} False{}:
+      url.EmBad{}
+
+# a label: 1 to 63 characters, A-Z a-z 0-9 and -, not beginning or ending with -
+def url.em.label(dot: Bool, an: Bool, dash: Bool, +len: U32, last: Bool) -> url.Em:
+  match dot an dash:
+    case True{} _ _:
+      Bool.pick(url.Em, U32.is_gt(len, 0) && Bool.not(last), url.EmLabel{0, False{}}, url.EmBad{})
+    case False{} True{} _:
+      Bool.pick(url.Em, U32.is_lt(len, 63), url.EmLabel{(len + 1 : U32), False{}}, url.EmBad{})
+    case False{} False{} True{}:
+      Bool.pick(url.Em, U32.is_gt(len, 0) && U32.is_lt(len, 63), url.EmLabel{(len + 1 : U32), True{}}, url.EmBad{})
+    case False{} False{} False{}:
+      url.EmBad{}
+
+def url.em.step(st: url.Em, +c: U32) -> url.Em:
+  match st:
+    case url.EmLocal{any}:
+      url.em.local(U32.is_eq(c, 64), url.email.atext(c), any)
+    case url.EmLabel{+len, last}:
+      url.em.label(U32.is_eq(c, 46), url.alnum(c), U32.is_eq(c, 45), len, last)
+    case url.EmBad{}:
+      url.EmBad{}
+
+def url.em.go(s: String, st: url.Em) -> url.Em:
+  match s:
+    case SNil{}:
+      st
+    case SCon{Chr{+c}, t}:
+      url.em.go(t, url.em.step(st, c))
+
+def url.em.end(st: url.Em) -> Bool:
+  match st:
+    case url.EmLocal{any}:
+      False{}
+    case url.EmLabel{+len, last}:
+      U32.is_gt(len, 0) && Bool.not(last)
+    case url.EmBad{}:
+      False{}
+
+# Whether s is a valid e-mail address as HTML's <input type=email> takes
+# one (WHATWG's rule, which jQuery Validation's `email` checks too): a
+# local part of A-Z a-z 0-9 and .!#$%&'*+/=?^_`{|}~-, an @, then labels
+# of 1 to 63 A-Z a-z 0-9 and - (not first or last) between dots. No
+# top-level domain is asked for ("a@b" is one), nothing outside ASCII is
+# taken.
+def url.email.valid(s: String) -> Bool:
+  url.em.end(url.em.go(s, url.EmLocal{False{}}))
