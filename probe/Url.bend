@@ -20,6 +20,9 @@ def m.eq(a: Maybe<&2, String>, b: Maybe<&2, String>) -> Bool:
 def enc(+s: String, +want: String) -> T:
   T{"enc " ++ s, String.eq(U.url.enc(s), want)}
 
+def comp(+s: String, +want: String) -> T:
+  T{"comp " ++ s, String.eq(U.url.enc.component(s), want)}
+
 def dec(+s: String, +want: Maybe<&2, String>) -> T:
   T{"dec " ++ s, m.eq(U.url.dec(s), want)}
 
@@ -46,6 +49,9 @@ def route(+p: String, +want: Maybe<&2, String>) -> T:
 def cases() -> List<&2, T>:
   [enc("", ""), enc("aZ09-._~", "aZ09-._~"), enc("a b", "a%20b"), enc("a/b", "a%2Fb"), enc("100%", "100%25"),
    enc("é", "%C3%A9"), enc("界", "%E7%95%8C"), enc("😀", "%F0%9F%98%80"), enc("+?#&=", "%2B%3F%23%26%3D"),
+   comp("", ""), comp("aZ09-._~!'()*", "aZ09-._~!'()*"), comp("a b\nc", "a%20b%0Ac"),
+   comp("Mensaje\nDe: José ¡hola!", "Mensaje%0ADe%3A%20Jos%C3%A9%20%C2%A1hola!"),
+   comp("+?#&=/,;:@$", "%2B%3F%23%26%3D%2F%2C%3B%3A%40%24"), comp("😀", "%F0%9F%98%80"),
    dec("a%20b", Some{"a b"}), dec("a+b", Some{"a+b"}), dec("%c3%a9", Some{"é"}), dec("%F0%9F%98%80", Some{"😀"}),
    dec("é", Some{"é"}), dec("%", None{}), dec("%2", None{}), dec("%GG", None{}), dec("%C3", None{}),
    dec("%C0%AF", None{}), dec("%ED%A0%80", None{}), dec("%F4%90%80%80", None{}), dec("%FF", None{}), dec("%80", None{}),

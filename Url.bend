@@ -254,6 +254,31 @@ def url.enc.go(s: String, acc: String) -> String:
 def url.enc(s: String) -> String:
   url.enc.go(s, "")
 
+# JavaScript's encodeURIComponent keeps ! ' ( ) * as well as the unreserved
+def url.comp.plain(+b: U32) -> Bool:
+  url.unreserved(b) || U32.is_eq(b, 33) || U32.is_eq(b, 39) || U32.is_eq(b, 40)
+    || U32.is_eq(b, 41) || U32.is_eq(b, 42)
+
+def url.comp.bytes(bs: List<&2, U32>, acc: String) -> String:
+  match bs:
+    case Nil{}:
+      acc
+    case Con{+b, t}:
+      url.comp.bytes(t, url.enc.byte(url.comp.plain(b), b, acc))
+
+def url.comp.go(s: String, acc: String) -> String:
+  match s:
+    case SNil{}:
+      url.rev.s(acc, "")
+    case SCon{Chr{+c}, t}:
+      url.comp.go(t, url.comp.bytes(url.u8(c), acc))
+
+# a text as JavaScript's encodeURIComponent writes it (a query's value, a
+# wa.me link's text): every byte of its UTF-8 as %XX but A-Z a-z 0-9 and
+# - _ . ! ~ * ' ( ), byte for byte the browser's
+def url.enc.component(s: String) -> String:
+  url.comp.go(s, "")
+
 # Decoding
 # --------
 

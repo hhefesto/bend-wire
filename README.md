@@ -95,6 +95,9 @@ repeated, not UTF-8, bodies cut short, sizes at and over the cap);
 `url.enc` writes a text as one path segment: RFC 3986's unreserved
 characters as they are, every other byte of its UTF-8 as `%XX` (upper-case
 hex), as http-types' `urlEncode False` and xpsOasis's `encodeSegment` do.
+`url.enc.component` is JavaScript's `encodeURIComponent`: the same, but
+`! ' ( ) *` kept too (a query value or a wa.me link's text, byte for byte
+what a browser writes).
 `url.dec` reads one back **strictly**, as `decodeSegment` does: a `%` not
 followed by two hex digits, or bytes that are not UTF-8 (overlong, a
 surrogate, past U+10FFFF, cut short), read as nothing (`wr.pct`, above, is
