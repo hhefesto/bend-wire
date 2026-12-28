@@ -4,7 +4,8 @@ import ../Url.bend as U
 # Url.bend against worked values: http-types/Data.Text's answers for a
 # segment's %-encoding and strict decoding, an id's digits, a query's
 # fields, a route table's first fit; mailto: links (RFC 6068) and
-# e-mail addresses as <input type=email> takes them.   bend probe/Url.bend
+# e-mail addresses as <input type=email> takes them; the file name of a
+# Content-Disposition header (dispositionFileName's).   bend probe/Url.bend
 
 type T is Data:
   T{+name: String, +ok: Bool}
@@ -29,6 +30,9 @@ def mailto(+to: String, +s: String, +b: String, +want: String) -> T:
 
 def email(+s: String, want: Bool) -> T:
   T{"email " ++ s, Bool.not(Bool.xor(U.url.email.valid(s), want))}
+
+def disp(+h: String, +want: Maybe<&2, String>) -> T:
+  T{"disposition " ++ h, m.eq(U.url.disposition(h), want)}
 
 def dec(+s: String, +want: Maybe<&2, String>) -> T:
   T{"dec " ++ s, m.eq(U.url.dec(s), want)}
@@ -76,7 +80,14 @@ def cases() -> List<&2, T>:
    T{"query", String.eq(U.url.q("?q=a+b%20c&q=2", "q"), "a b c")},
    T{"query none", String.eq(U.url.q("x=1", "q"), "")},
    T{"query flag", U.url.q.flag("dm=1&x", "dm=1") && Bool.not(U.url.q.flag("dm=10", "dm=1"))},
-   route("/a/012", Some{"12"}), route("/a/b", None{}), route("/x/y", Some{"x+y"}), route("/x", None{})]
+   route("/a/012", Some{"12"}), route("/a/b", None{}), route("/x/y", Some{"x+y"}), route("/x", None{}),
+   disp("attachment; filename=\"report.html\"", Some{"report.html"}),
+   disp("attachment; filename=\"Si2p____ngulo.html\"; filename*=UTF-8''Si2p%20%C3%A1ngulo.html", Some{"Si2p ángulo.html"}),
+   disp("inline; filename*=utf-8''%E7%95%8C.txt", Some{"界.txt"}),
+   disp("ATTACHMENT;FILENAME=a.txt", Some{"a.txt"}),
+   disp("attachment; filename=\"x.html\"; filename*=UTF-8''%C3", Some{"x.html"}),
+   disp("attachment; filename*=ISO-8859-1''a.txt; filename=b.txt", Some{"b.txt"}),
+   disp("attachment", None{}), disp("attachment; filename=\"\"", None{}), disp("", None{}), disp("attachment; filename=\"  \"", None{})]
 
 def count(ts: List<&2, T>, +ok: Nat, +all: Nat, +fails: String) -> String:
   match ts:

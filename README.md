@@ -120,6 +120,13 @@ a local part of `` A-Z a-z 0-9 .!#$%&'*+/=?^_`{|}~- ``, an `@`, then labels of
 1 to 63 letters, digits and `-` (not first or last) between dots; ASCII
 only, no top-level domain asked for.
 
+`url.disposition(header)` is the file name a `Content-Disposition` header
+gives (RFC 6266): `filename*=UTF-8''...` %-decoded when it is there, else
+`filename=...` without its quotes, nothing when neither is there or the
+name is empty (aanalyzer-frontend-reflex's `dispositionFileName`; a
+`filename*` that is not well-formed UTF-8 gives way to `filename`). With
+bend-frp's `Fetched`, a page saves a download under the server's name.
+
 Every walk over a text is a tail call, a loop in JavaScript: a page runs
 these in a browser, where an iPhone's stack is small. `probe/Url.bend`
 checks them against worked values, natively and as JavaScript on a 256 KB

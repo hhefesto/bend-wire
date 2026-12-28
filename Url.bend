@@ -655,3 +655,83 @@ def url.em.end(st: url.Em) -> Bool:
 # taken.
 def url.email.valid(s: String) -> Bool:
   url.em.end(url.em.go(s, url.EmLocal{False{}}))
+
+# Content-Disposition
+# -------------------
+
+# a parameter's value: the first of the pieces, stripped, that begins with
+# key in any case (key written lower-case)
+def url.param.if(hit: Bool, +q: String, +key: String, more: Unit -> Maybe<&2, String>) -> Maybe<&2, String>:
+  match hit:
+    case True{}:
+      Some{String.drop(q, String.length(key))}
+    case False{}:
+      more(Unit{})
+
+def url.param(ps: List<&2, String>, +key: String) -> Maybe<&2, String>:
+  match ps:
+    case Nil{}:
+      None{}
+    case Con{+p, t}:
+      +q = String.trim(p)
+      url.param.if(String.starts_with(String.to_lower(q), key), q, key, u => url.param(t, key))
+
+# a value without the quotes around it (Data.Text's dropAround (== '"'))
+def url.unq.front(s: String) -> String:
+  match s:
+    case SNil{}:
+      ""
+    case SCon{Chr{+c}, +t}:
+      Bool.pick(String, U32.is_eq(c, 34), url.unq.front(t), SCon{Chr{c}, t})
+
+def url.unquote(+s: String) -> String:
+  String.reverse(url.unq.front(String.reverse(url.unq.front(s))))
+
+# the encoded half, filename*=UTF-8''..., %-decoded as UTF-8 (strictly:
+# one that is not well-formed gives nothing, and the plain half is taken)
+def url.disp.enc.at(ok: Bool, +v: String) -> Maybe<&2, String>:
+  match ok:
+    case True{}:
+      url.dec(String.drop(v, 7n))
+    case False{}:
+      None{}
+
+def url.disp.enc(m: Maybe<&2, String>) -> Maybe<&2, String>:
+  match m:
+    case Some{+v}:
+      url.disp.enc.at(String.starts_with(String.to_lower(v), "utf-8''"), v)
+    case None{}:
+      None{}
+
+def url.disp.plain(m: Maybe<&2, String>) -> Maybe<&2, String>:
+  match m:
+    case Some{+v}:
+      Some{url.unquote(v)}
+    case None{}:
+      None{}
+
+# a name, unless it is empty or only spaces
+def url.disp.some(m: Maybe<&2, String>) -> Maybe<&2, String>:
+  match m:
+    case Some{+v}:
+      Bool.pick(Maybe<&2, String>, String.is_empty(String.trim(v)), None{}, Some{v})
+    case None{}:
+      None{}
+
+def url.disp.pick(e: Maybe<&2, String>, p: Maybe<&2, String>) -> Maybe<&2, String>:
+  match e:
+    case Some{+v}:
+      Some{v}
+    case None{}:
+      p
+
+# The file name a Content-Disposition header gives (RFC 6266, the two
+# halves AASpectra's routes_v2.cpp attachmentDisposition writes):
+# filename*=UTF-8''... decoded when it is there, else filename=..., its
+# quotes taken off; nothing when neither is there or the name is empty
+# (aanalyzer-frontend-reflex's dispositionFileName, Api.hs, 698c6df1, but
+# for a filename* that is not well-formed UTF-8: that one decodes
+# leniently there, and gives way to filename here).
+def url.disposition(+h: String) -> Maybe<&2, String>:
+  +ps = url.split(h, 59)
+  url.disp.some(url.disp.pick(url.disp.enc(url.param(ps, "filename*=")), url.disp.plain(url.param(ps, "filename="))))
