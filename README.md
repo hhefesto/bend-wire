@@ -145,6 +145,21 @@ answered, the producer learns the client left). Not parallel within a
 socket (one loop waits on the channel, then reads the socket); each
 socket is a computation of its own. Written for xpsOasis's live updates.
 
+## From the Bend hub
+
+`nix build .#hub` makes the package for the Bend hub (`checks.hub` checks
+it alone, in an empty `BEND_LIB`, under --verdict): `hub/Package.bend`, its
+entry, imports Wire.bend, Url.bend, Form.bend, Ws.bend and the laws and
+their proofs (LAWS.bend, PROOF.bend), each at the path it has here.
+Serve.bend runs on C effects (`effs/`), which the hub does not carry: take
+it from here. To publish a version, in a writable copy of `nix build .#hub`:
+`bend Package.bend --publish hhefesto-wire@VERSION` (after `bend login`),
+then import it as
+
+```python
+import hhefesto-wire@VERSION/Url.bend as U
+```
+
 ## This repository
 
 Written for mugen-app (mugen's chat in a browser) as part of its Bend
@@ -161,6 +176,7 @@ Its C effects (`effs/`) are built in by `bend FILE.bend -o BINARY` (clang).
 **Checks** (`nix flake check`, with the pinned Bend 2.0.39):
 `bend PROOF.bend --verdict` (its laws, rechecked by the BendTT kernel);
 `./mutants.sh` (each mistake in `probe/mutants/` caught by the laws);
+`checks.hub` (the hub package, alone);
 `bend FILE.bend --check-only` on each module (Wire, Url, Form, Ws; Serve
 with its foreign effect); the probes `ws` and `live`.
 

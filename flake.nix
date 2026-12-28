@@ -31,15 +31,43 @@
           ${script}
           touch $out
         '';
-    in {
-      # the source, to put beside a Bend program as bend-wire/
-      packages.${system}.default = pkgs.runCommand "bend-wire" { } ''
-        cp -r ${self} $out
-        chmod u+w $out
-        rm -f $out/flake.nix $out/flake.lock
+      # the package for the Bend hub, as `bend Package.bend --publish
+      # hhefesto-wire@VERSION` takes it: hub/Package.bend (it imports every
+      # pure module) beside them, the laws, their proofs and the LICENSE.
+      # Serve.bend is not in it: its C effects (effs/) are not on the hub
+      hub = pkgs.runCommand "bend-wire-hub" { } ''
+        mkdir -p $out
+        cp ${self}/hub/Package.bend ${self}/LICENSE $out/
+        cp ${self}/{Wire,Url,Form,Ws,LAWS,PROOF}.bend $out/
       '';
+    in {
+      # the source, to put beside a Bend program as bend-wire/ (hub: the
+      # package for the Bend hub)
+      packages.${system} = {
+        inherit hub;
+        default = pkgs.runCommand "bend-wire" { } ''
+          cp -r ${self} $out
+          chmod u+w $out
+          rm -f $out/flake.nix $out/flake.lock
+        '';
+      };
 
       checks.${system} = {
+        # the hub package checks as it will be published, alone (an empty
+        # BEND_LIB): its entry and all it imports, the proofs among them,
+        # under --verdict; and it holds those files and no others
+        hub = pkgs.runCommand "bend-wire-hub-check" { nativeBuildInputs = [ bend ]; } ''
+          export HOME=$TMPDIR BEND_NO_TELEMETRY=1 BEND_LIB=$TMPDIR/lib
+          mkdir $BEND_LIB
+          cp -r ${hub} w
+          chmod -R u+w w
+          cd w
+          bend Package.bend --verdict 2>&1 | tee ../log
+          grep -qx 'ALL PROOFS CHECK' ../log
+          find . -type f | sort | tee ../files
+          test "$(wc -l < ../files)" = 8
+          cp ../log $out
+        '';
         # its laws, proved, rechecked by the BendTT kernel
         proofs = inSource "proofs" [ ] ''
           bend PROOF.bend --verdict 2>&1 | tee proof.log
