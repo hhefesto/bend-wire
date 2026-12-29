@@ -1,0 +1,11 @@
+--- a/Form.bend	2026-12-29 05:52:43.253994737 -0600
++++ b/Form.bend	2026-12-29 05:52:43.255477635 -0600
+@@ -655,7 +655,7 @@
+     case Nil{} False{}:
+       List.reverse(&2, U32, acc)
+     case Con{+b, +t} False{}:
+-      fm.find.go(t, U32.is_eq(n, 0), b0, bd, (i + 1 : U32), (n - 1 : U32), fm.acc.at(U32.is_eq(b, b0), t, bd, i, acc))
++      fm.find.go(t, False{}, b0, bd, (i + 1 : U32), (n - 1 : U32), fm.acc.at(U32.is_eq(b, b0), t, bd, i, acc))
+ 
+ # where b0 and then bd begin in bs, among its first n bytes (i: where bs
+ # begins in the body)

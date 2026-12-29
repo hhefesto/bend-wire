@@ -3,6 +3,7 @@
 
 import Base
 import ./Wire.bend as W
+import ./Form.bend as F
 
 # Where a head ends does not depend on how its bytes were cut into pieces:
 # the bytes fed after a cut are the cut of all of them. So the server, which
@@ -65,3 +66,11 @@ law mid_assoc:
   for app: W.wr.App()
   for r: W.wr.Req
   {W.wr.mid.then(W.wr.mid.then(f, g), h)(app)(r) == W.wr.mid.then(f, W.wr.mid.then(g, h))(app)(r) : IO(W.wr.Resp)}
+
+# Where a multipart boundary ("--B" here: its first byte, then the rest)
+# begins, among a piece's bytes up to n on (n + 1 of them), each where the
+# piece starts in the body plus its place: every one found, in order; none
+# past n; none for a boundary cut off by the piece's end; none in nothing;
+# none where its first byte is another (x-B)
+law form_find:
+  {[F.fm.find([120, 45, 45, 66, 45, 45, 66, 122, 45, 45, 66, 45, 45], 45, [45, 66], 0, 100, []), F.fm.find([120, 45, 45, 66, 45, 45, 66, 122, 45, 45, 66, 45, 45], 45, [45, 66], 0, 4, []), F.fm.find([120, 45, 45, 66, 45, 45, 66, 122, 45, 45, 66, 45, 45], 45, [45, 66], 0, 3, []), F.fm.find([120, 45, 45, 66, 45, 45, 66, 122, 45, 45, 66, 45, 45], 45, [45, 66], 10, 100, []), F.fm.find([120, 45, 45, 66, 45, 45, 66, 122, 45, 45, 66, 45, 45], 45, [45, 66], 0, 0, []), F.fm.find([], 45, [45, 66], 0, 5, []), F.fm.find([120, 45, 66], 45, [45, 66], 0, 100, [])] == [[1, 4, 8], [1, 4], [1], [11, 14, 18], [], [], []] : List<&2, List<&2, U32>>}

@@ -645,21 +645,22 @@ def fm.acc.at(cand: Bool, +t: List<&2, U32>, +bd: List<&2, U32>, +i: U32, acc: L
     case False{}:
       acc
 
-def fm.find.at(stop: Bool, acc: List<&2, U32>, more: List<&2, U32> -> List<&2, U32>) -> List<&2, U32>:
-  match stop:
-    case True{}:
+# fm.find's loop; past: the byte before was the last to take (its n was
+# 0). The stop is a match on a parameter, no closure: a byte costs no
+# closure's application (that was 60% of a 1 MiB upload's time)
+def fm.find.go(bs: List<&2, U32>, past: Bool, +b0: U32, +bd: List<&2, U32>, +i: U32, +n: U32, acc: List<&2, U32>) -> List<&2, U32>:
+  match bs past:
+    case x True{}:
       List.reverse(&2, U32, acc)
-    case False{}:
-      more(acc)
+    case Nil{} False{}:
+      List.reverse(&2, U32, acc)
+    case Con{+b, +t} False{}:
+      fm.find.go(t, U32.is_eq(n, 0), b0, bd, (i + 1 : U32), (n - 1 : U32), fm.acc.at(U32.is_eq(b, b0), t, bd, i, acc))
 
 # where b0 and then bd begin in bs, among its first n bytes (i: where bs
 # begins in the body)
 def fm.find(bs: List<&2, U32>, +b0: U32, +bd: List<&2, U32>, +i: U32, +n: U32, acc: List<&2, U32>) -> List<&2, U32>:
-  match bs:
-    case Nil{}:
-      List.reverse(&2, U32, acc)
-    case Con{+b, +t}:
-      fm.find.at(U32.is_eq(n, 0), fm.acc.at(U32.is_eq(b, b0), t, bd, i, acc), a => fm.find(t, b0, bd, (i + 1 : U32), (n - 1 : U32), a))
+  fm.find.go(bs, False{}, b0, bd, i, n, acc)
 
 # a list made again, its own (a lane reads it without touching another's)
 def fm.copy(bs: List<&2, U32>) -> List<&2, U32>:

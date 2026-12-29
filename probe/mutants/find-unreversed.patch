@@ -1,0 +1,11 @@
+--- a/Form.bend	2026-12-29 05:52:43.319423691 -0600
++++ b/Form.bend	2026-12-29 05:52:43.320478149 -0600
+@@ -651,7 +651,7 @@
+ def fm.find.go(bs: List<&2, U32>, past: Bool, +b0: U32, +bd: List<&2, U32>, +i: U32, +n: U32, acc: List<&2, U32>) -> List<&2, U32>:
+   match bs past:
+     case x True{}:
+-      List.reverse(&2, U32, acc)
++      acc
+     case Nil{} False{}:
+       List.reverse(&2, U32, acc)
+     case Con{+b, +t} False{}:

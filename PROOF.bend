@@ -65,3 +65,7 @@ def Laws.mid_id_right(m, app, r):
 
 def Laws.mid_assoc(f, g, h, app, r):
   {==}
+
+# form_find: by computing
+def Laws.form_find():
+  {==}
